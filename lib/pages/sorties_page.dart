@@ -18,6 +18,8 @@ class _SortiesPageState extends State<SortiesPage> {
 
   List<Sortie> _toutesLesSorties = const [];
   String _recherche = '';
+  String? _categorieSelectionnee;
+  String? _villeSelectionnee;
 
   @override
   void initState() {
@@ -56,65 +58,121 @@ class _SortiesPageState extends State<SortiesPage> {
     FocusScope.of(context).unfocus();
   }
 
- List<Sortie> _filtrerSorties(List<Sortie> sorties) {
+  void _reinitialiserFiltres() {
+    _rechercheController.clear();
 
-  final rechercheNormalisee = _normaliser(_recherche);
+    setState(() {
+      _recherche = '';
+      _categorieSelectionnee = null;
+      _villeSelectionnee = null;
+    });
 
-  if (rechercheNormalisee.isEmpty) {
-    return sorties;
+    FocusScope.of(context).unfocus();
   }
 
-  final mots = rechercheNormalisee
-      .split(RegExp(r'\s+'))
-      .where((e) => e.isNotEmpty)
-      .toList();
+  List<String> _categoriesDisponibles(List<Sortie> sorties) {
+    final categories = sorties
+        .map((sortie) => sortie.categorie?.trim() ?? '')
+        .where((categorie) => categorie.isNotEmpty)
+        .toSet()
+        .toList();
 
-  bool correspond(String texte) =>
-      mots.every(texte.contains);
+    categories.sort(
+      (a, b) => _normaliser(a).compareTo(_normaliser(b)),
+    );
 
-  final principaux = sorties.where((sortie) {
-
-    final principal = _normaliser([
-      sortie.intituleSource,
-      sortie.categorie,
-      sortie.ville,
-      sortie.lieuRendezVous,
-      sortie.responsables,
-      sortie.responsableIdentification,
-      sortie.pedagogique ? 'pédagogique' : '',
-      _nomMois(sortie.dateDebut.month),
-      sortie.dateDebut.year.toString(),
-    ].whereType<String>().join(' '));
-
-    return correspond(principal);
-
-  }).toList();
-
-  if (principaux.isNotEmpty) {
-    return principaux;
+    return categories;
   }
 
-  return sorties.where((sortie) {
+  List<String> _villesDisponibles(List<Sortie> sorties) {
+    final villes = sorties
+        .map((sortie) => sortie.ville?.trim() ?? '')
+        .where((ville) => ville.isNotEmpty)
+        .toSet()
+        .toList();
 
-    final complet = _normaliser([
-      sortie.intituleSource,
-      sortie.categorie,
-      sortie.ville,
-      sortie.lieuRendezVous,
-      sortie.responsables,
-      sortie.responsableIdentification,
-      sortie.inscription,
-      sortie.piqueNique,
-      sortie.commentaire,
-      sortie.pedagogique ? 'pédagogique' : '',
-      _nomMois(sortie.dateDebut.month),
-      sortie.dateDebut.year.toString(),
-    ].whereType<String>().join(' '));
+    villes.sort(
+      (a, b) => _normaliser(a).compareTo(_normaliser(b)),
+    );
 
-    return correspond(complet);
+    return villes;
+  }
 
-  }).toList();
-}
+  List<Sortie> _filtrerSorties(List<Sortie> sorties) {
+    final sortiesFiltres = sorties.where((sortie) {
+      final categorieCorrespond = _categorieSelectionnee == null ||
+          sortie.categorie?.trim() == _categorieSelectionnee;
+
+      final villeCorrespond =
+          _villeSelectionnee == null || sortie.ville?.trim() == _villeSelectionnee;
+
+      return categorieCorrespond && villeCorrespond;
+    }).toList();
+
+    final rechercheNormalisee = _normaliser(_recherche);
+
+    if (rechercheNormalisee.isEmpty) {
+      return sortiesFiltres;
+    }
+
+    final mots = rechercheNormalisee
+        .split(RegExp(r'\s+'))
+        .where((mot) => mot.isNotEmpty)
+        .toList();
+
+    bool correspond(String texte) {
+      return mots.every(texte.contains);
+    }
+
+    final resultatsPrincipaux = sortiesFiltres.where((sortie) {
+      final contenuPrincipal = _normaliser(
+        [
+          sortie.intituleSource,
+          sortie.categorie,
+          sortie.ville,
+          sortie.lieuRendezVous,
+          sortie.responsables,
+          sortie.responsableIdentification,
+          sortie.pedagogique ? 'pédagogique' : '',
+          _nomMois(sortie.dateDebut.month),
+          sortie.dateDebut.year.toString(),
+        ].whereType<String>().join(' '),
+      );
+
+      return correspond(contenuPrincipal);
+    }).toList();
+
+    if (resultatsPrincipaux.isNotEmpty) {
+      return resultatsPrincipaux;
+    }
+
+    return sortiesFiltres.where((sortie) {
+      final contenuComplet = _normaliser(
+        [
+          sortie.intituleSource,
+          sortie.categorie,
+          sortie.ville,
+          sortie.lieuRendezVous,
+          sortie.responsables,
+          sortie.responsableIdentification,
+          sortie.inscription,
+          sortie.piqueNique,
+          sortie.commentaire,
+          sortie.pedagogique ? 'pédagogique' : '',
+          _nomMois(sortie.dateDebut.month),
+          sortie.dateDebut.year.toString(),
+        ].whereType<String>().join(' '),
+      );
+
+      return correspond(contenuComplet);
+    }).toList();
+  }
+
+  bool get _filtresActifs {
+    return _recherche.trim().isNotEmpty ||
+        _categorieSelectionnee != null ||
+        _villeSelectionnee != null;
+  }
 
   String _normaliser(String texte) {
     return texte
@@ -177,6 +235,9 @@ class _SortiesPageState extends State<SortiesPage> {
           }
 
           _toutesLesSorties = snapshot.data ?? const <Sortie>[];
+
+          final categories = _categoriesDisponibles(_toutesLesSorties);
+          final villes = _villesDisponibles(_toutesLesSorties);
           final sortiesAffichees = _filtrerSorties(_toutesLesSorties);
 
           if (_toutesLesSorties.isEmpty) {
@@ -209,20 +270,35 @@ class _SortiesPageState extends State<SortiesPage> {
                   ),
                 ),
                 SliverToBoxAdapter(
-                  child: _ZoneRecherche(
+                  child: _ZoneRechercheEtFiltres(
                     controller: _rechercheController,
                     recherche: _recherche,
+                    categories: categories,
+                    villes: villes,
+                    categorieSelectionnee: _categorieSelectionnee,
+                    villeSelectionnee: _villeSelectionnee,
                     nombreResultats: sortiesAffichees.length,
-                    onChanged: _mettreAJourRecherche,
-                    onEffacer: _effacerRecherche,
+                    filtresActifs: _filtresActifs,
+                    onRechercheChanged: _mettreAJourRecherche,
+                    onEffacerRecherche: _effacerRecherche,
+                    onCategorieChanged: (valeur) {
+                      setState(() {
+                        _categorieSelectionnee = valeur;
+                      });
+                    },
+                    onVilleChanged: (valeur) {
+                      setState(() {
+                        _villeSelectionnee = valeur;
+                      });
+                    },
+                    onReinitialiser: _reinitialiserFiltres,
                   ),
                 ),
                 if (sortiesAffichees.isEmpty)
                   SliverFillRemaining(
                     hasScrollBody: false,
                     child: _AucunResultat(
-                      recherche: _recherche,
-                      onEffacer: _effacerRecherche,
+                      onReinitialiser: _reinitialiserFiltres,
                     ),
                   )
                 else
@@ -248,23 +324,41 @@ class _SortiesPageState extends State<SortiesPage> {
   }
 }
 
-class _ZoneRecherche extends StatelessWidget {
+class _ZoneRechercheEtFiltres extends StatelessWidget {
   final TextEditingController controller;
   final String recherche;
+  final List<String> categories;
+  final List<String> villes;
+  final String? categorieSelectionnee;
+  final String? villeSelectionnee;
   final int nombreResultats;
-  final ValueChanged<String> onChanged;
-  final VoidCallback onEffacer;
+  final bool filtresActifs;
+  final ValueChanged<String> onRechercheChanged;
+  final VoidCallback onEffacerRecherche;
+  final ValueChanged<String?> onCategorieChanged;
+  final ValueChanged<String?> onVilleChanged;
+  final VoidCallback onReinitialiser;
 
-  const _ZoneRecherche({
+  const _ZoneRechercheEtFiltres({
     required this.controller,
     required this.recherche,
+    required this.categories,
+    required this.villes,
+    required this.categorieSelectionnee,
+    required this.villeSelectionnee,
     required this.nombreResultats,
-    required this.onChanged,
-    required this.onEffacer,
+    required this.filtresActifs,
+    required this.onRechercheChanged,
+    required this.onEffacerRecherche,
+    required this.onCategorieChanged,
+    required this.onVilleChanged,
+    required this.onReinitialiser,
   });
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(14, 0, 14, 18),
       child: Column(
@@ -272,7 +366,7 @@ class _ZoneRecherche extends StatelessWidget {
         children: [
           TextField(
             controller: controller,
-            onChanged: onChanged,
+            onChanged: onRechercheChanged,
             textInputAction: TextInputAction.search,
             decoration: InputDecoration(
               hintText: 'Ville, mois, activité, responsable…',
@@ -281,11 +375,11 @@ class _ZoneRecherche extends StatelessWidget {
                   ? null
                   : IconButton(
                       tooltip: 'Effacer la recherche',
-                      onPressed: onEffacer,
+                      onPressed: onEffacerRecherche,
                       icon: const Icon(Icons.close_rounded),
                     ),
               filled: true,
-              fillColor: Theme.of(context).colorScheme.surface,
+              fillColor: theme.colorScheme.surface,
               border: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(16),
                 borderSide: BorderSide.none,
@@ -293,42 +387,147 @@ class _ZoneRecherche extends StatelessWidget {
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(16),
                 borderSide: BorderSide(
-                  color: Theme.of(context)
-                      .colorScheme
-                      .outlineVariant,
+                  color: theme.colorScheme.outlineVariant,
                 ),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(16),
                 borderSide: BorderSide(
-                  color: Theme.of(context).colorScheme.primary,
+                  color: theme.colorScheme.primary,
                   width: 2,
                 ),
               ),
             ),
           ),
-          if (recherche.trim().isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Text(
-              '$nombreResultats résultat${nombreResultats > 1 ? 's' : ''}',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+          const SizedBox(height: 12),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final champsCoteACote = constraints.maxWidth >= 560;
+
+              final filtreCategorie = _FiltreDeroulant(
+                label: 'Catégorie',
+                icon: Icons.category_outlined,
+                valeur: categorieSelectionnee,
+                toutesLabel: 'Toutes les catégories',
+                options: categories,
+                onChanged: onCategorieChanged,
+              );
+
+              final filtreVille = _FiltreDeroulant(
+                label: 'Ville',
+                icon: Icons.location_city_outlined,
+                valeur: villeSelectionnee,
+                toutesLabel: 'Toutes les villes',
+                options: villes,
+                onChanged: onVilleChanged,
+              );
+
+              if (champsCoteACote) {
+                return Row(
+                  children: [
+                    Expanded(child: filtreCategorie),
+                    const SizedBox(width: 12),
+                    Expanded(child: filtreVille),
+                  ],
+                );
+              }
+
+              return Column(
+                children: [
+                  filtreCategorie,
+                  const SizedBox(height: 12),
+                  filtreVille,
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '$nombreResultats activité${nombreResultats > 1 ? 's' : ''} trouvée${nombreResultats > 1 ? 's' : ''}',
+                  style: theme.textTheme.bodyMedium?.copyWith(
                     fontWeight: FontWeight.w700,
                   ),
-            ),
-          ],
+                ),
+              ),
+              if (filtresActifs)
+                TextButton.icon(
+                  onPressed: onReinitialiser,
+                  icon: const Icon(Icons.restart_alt_rounded),
+                  label: const Text('Réinitialiser'),
+                ),
+            ],
+          ),
         ],
       ),
     );
   }
 }
 
+class _FiltreDeroulant extends StatelessWidget {
+  final String label;
+  final IconData icon;
+  final String? valeur;
+  final String toutesLabel;
+  final List<String> options;
+  final ValueChanged<String?> onChanged;
+
+  const _FiltreDeroulant({
+    required this.label,
+    required this.icon,
+    required this.valeur,
+    required this.toutesLabel,
+    required this.options,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return DropdownButtonFormField<String>(
+      value: valeur,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: label,
+        prefixIcon: Icon(icon),
+        filled: true,
+        fillColor: Theme.of(context).colorScheme.surface,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(16),
+          borderSide: BorderSide(
+            color: Theme.of(context).colorScheme.outlineVariant,
+          ),
+        ),
+      ),
+      items: [
+        DropdownMenuItem<String>(
+          value: null,
+          child: Text(toutesLabel),
+        ),
+        ...options.map(
+          (option) => DropdownMenuItem<String>(
+            value: option,
+            child: Text(
+              option,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ),
+      ],
+      onChanged: onChanged,
+    );
+  }
+}
+
 class _AucunResultat extends StatelessWidget {
-  final String recherche;
-  final VoidCallback onEffacer;
+  final VoidCallback onReinitialiser;
 
   const _AucunResultat({
-    required this.recherche,
-    required this.onEffacer,
+    required this.onReinitialiser,
   });
 
   @override
@@ -345,15 +544,15 @@ class _AucunResultat extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             Text(
-              'Aucune activité trouvée pour « $recherche ».',
+              'Aucune activité ne correspond aux critères sélectionnés.',
               textAlign: TextAlign.center,
               style: Theme.of(context).textTheme.titleMedium,
             ),
             const SizedBox(height: 16),
             OutlinedButton.icon(
-              onPressed: onEffacer,
-              icon: const Icon(Icons.close_rounded),
-              label: const Text('Effacer la recherche'),
+              onPressed: onReinitialiser,
+              icon: const Icon(Icons.restart_alt_rounded),
+              label: const Text('Réinitialiser les filtres'),
             ),
           ],
         ),
