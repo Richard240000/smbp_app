@@ -1,3 +1,4 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -302,7 +303,7 @@ class _AvatarPersonne extends StatelessWidget {
       radius: 26,
       backgroundColor: vertClair,
       backgroundImage:
-          urlPhoto.isNotEmpty ? NetworkImage(urlPhoto) : null,
+          urlPhoto.isNotEmpty ? CachedNetworkImageProvider(urlPhoto) : null,
       child: urlPhoto.isEmpty
           ? Text(
               initiales,

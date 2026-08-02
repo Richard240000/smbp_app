@@ -25,6 +25,10 @@ class _SortiesPageState extends State<SortiesPage> {
   void initState() {
     super.initState();
     _chargerSorties();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _actualiserDepuisServeurSilencieusement();
+    });
   }
 
   @override
@@ -34,12 +38,43 @@ class _SortiesPageState extends State<SortiesPage> {
   }
 
   void _chargerSorties() {
-    _futureSorties = ApiService.chargerSorties(annee: 2026);
+    _futureSorties = ApiService.chargerSorties(
+      annee: 2026,
+    );
   }
 
   Future<void> _actualiser() async {
-    setState(_chargerSorties);
-    await _futureSorties;
+    final sorties = await ApiService.chargerSorties(
+      annee: 2026,
+      forcerReseau: true,
+    );
+
+    if (!mounted) {
+      return;
+    }
+
+    setState(() {
+      _futureSorties = Future.value(sorties);
+    });
+  }
+
+  Future<void> _actualiserDepuisServeurSilencieusement() async {
+    try {
+      final sorties = await ApiService.chargerSorties(
+        annee: 2026,
+        forcerReseau: true,
+      );
+
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _futureSorties = Future.value(sorties);
+      });
+    } catch (_) {
+      // Le cache déjà affiché reste utilisable hors connexion.
+    }
   }
 
   void _mettreAJourRecherche(String valeur) {

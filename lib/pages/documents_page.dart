@@ -1,8 +1,13 @@
 import 'dart:convert';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
+import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
+
+import '../services/cache_service.dart';
+import '../services/pdf_cache_service.dart';
 
 class DocumentsPage extends StatefulWidget {
   const DocumentsPage({super.key});
@@ -25,68 +30,110 @@ class _DocumentsPageState extends State<DocumentsPage> {
   void initState() {
     super.initState();
     _documentsFuture = _chargerDocuments();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _actualiserDepuisServeurSilencieusement();
+    });
   }
 
-  Future<List<DocumentSmbp>> _chargerDocuments() async {
+  static const String _cleCacheDocuments = 'cache_documents';
+
+  Future<List<DocumentSmbp>> _chargerDocuments({
+    bool forcerReseau = false,
+  }) async {
+    final donneesCache =
+        await CacheService.lireListeJson(_cleCacheDocuments);
+
+    if (!forcerReseau && donneesCache != null) {
+      return _convertirEtTrierDocuments(donneesCache);
+    }
+
     final uri = Uri.parse(_endpoint);
 
-    final response = await http.get(uri).timeout(const Duration(seconds: 15));
+    try {
+      final response = await http
+          .get(uri)
+          .timeout(const Duration(seconds: 8));
 
-    if (response.statusCode != 200) {
-      throw Exception('Erreur du serveur (${response.statusCode}).');
-    }
+      if (response.statusCode != 200) {
+        throw Exception(
+          'Erreur du serveur (${response.statusCode}).',
+        );
+      }
 
-    final dynamic jsonDecodeResult = jsonDecode(
-      utf8.decode(response.bodyBytes),
-    );
-
-    if (jsonDecodeResult is! Map<String, dynamic>) {
-      throw Exception('Réponse du serveur invalide.');
-    }
-
-    final success = jsonDecodeResult['success'] == true;
-    if (!success) {
-      throw Exception(
-        jsonDecodeResult['message']?.toString() ??
-            'Impossible de charger les documents.',
+      final dynamic jsonDecodeResult = jsonDecode(
+        utf8.decode(response.bodyBytes),
       );
-    }
 
-    final data = jsonDecodeResult['data'];
-    if (data is! List) {
-      return [];
-    }
+      if (jsonDecodeResult is! Map<String, dynamic>) {
+        throw Exception('Réponse du serveur invalide.');
+      }
 
-    final documents = data
-        .whereType<Map<String, dynamic>>()
+      final success = jsonDecodeResult['success'] == true;
+      if (!success) {
+        throw Exception(
+          jsonDecodeResult['message']?.toString() ??
+              'Impossible de charger les documents.',
+        );
+      }
+
+      final data = jsonDecodeResult['data'];
+      if (data is! List) {
+        throw Exception(
+          'La liste des documents est absente de la réponse.',
+        );
+      }
+
+      await CacheService.ecrireListeJson(
+        _cleCacheDocuments,
+        data,
+      );
+
+      return _convertirEtTrierDocuments(
+        data
+            .whereType<Map<String, dynamic>>()
+            .toList(growable: false),
+      );
+    } catch (erreur) {
+      if (donneesCache != null) {
+        return _convertirEtTrierDocuments(donneesCache);
+      }
+
+      rethrow;
+    }
+  }
+
+  List<DocumentSmbp> _convertirEtTrierDocuments(
+    List<Map<String, dynamic>> donnees,
+  ) {
+    final documents = donnees
         .map(DocumentSmbp.fromJson)
         .where((document) => document.actif)
         .toList();
 
     documents.sort((a, b) {
-      // Catégorie
-      final cmpCategorie = a.ordreCategorie.compareTo(b.ordreCategorie);
+      final cmpCategorie =
+          a.ordreCategorie.compareTo(b.ordreCategorie);
 
       if (cmpCategorie != 0) return cmpCategorie;
 
-      // Année (la plus récente en premier)
-      final cmpAnnee = (b.annee ?? 0).compareTo(a.annee ?? 0);
+      final cmpAnnee =
+          (b.annee ?? 0).compareTo(a.annee ?? 0);
 
       if (cmpAnnee != 0) return cmpAnnee;
 
-      // Date (la plus récente en premier)
-      final cmpDate = (b.dateDocument ?? DateTime(1900)).compareTo(
+      final cmpDate =
+          (b.dateDocument ?? DateTime(1900)).compareTo(
         a.dateDocument ?? DateTime(1900),
       );
 
       if (cmpDate != 0) return cmpDate;
 
-      // Ordre d'affichage
-      final cmpOrdre = a.ordreAffichage.compareTo(b.ordreAffichage);
+      final cmpOrdre =
+          a.ordreAffichage.compareTo(b.ordreAffichage);
 
       if (cmpOrdre != 0) return cmpOrdre;
 
-      // Titre
       return a.titre.compareTo(b.titre);
     });
 
@@ -94,13 +141,35 @@ class _DocumentsPageState extends State<DocumentsPage> {
   }
 
   Future<void> _actualiser() async {
-    final nouveauChargement = _chargerDocuments();
+    final documents = await _chargerDocuments(
+      forcerReseau: true,
+    );
+
+    if (!mounted) {
+      return;
+    }
 
     setState(() {
-      _documentsFuture = nouveauChargement;
+      _documentsFuture = Future.value(documents);
     });
+  }
 
-    await nouveauChargement;
+  Future<void> _actualiserDepuisServeurSilencieusement() async {
+    try {
+      final documents = await _chargerDocuments(
+        forcerReseau: true,
+      );
+
+      if (!mounted) {
+        return;
+      }
+
+      setState(() {
+        _documentsFuture = Future.value(documents);
+      });
+    } catch (_) {
+      // Le cache déjà affiché reste utilisable hors connexion.
+    }
   }
 
   Future<void> _ouvrirDocument(
@@ -110,22 +179,87 @@ class _DocumentsPageState extends State<DocumentsPage> {
     final uri = Uri.tryParse(document.fichier);
 
     if (uri == null || !uri.hasScheme) {
-      _afficherErreur(context, 'L’adresse de ce document est invalide.');
+      _afficherErreur(
+        context,
+        'L’adresse de ce document est invalide.',
+      );
+      return;
+    }
+
+    // Si le téléchargement local n'est pas autorisé,
+    // on conserve le comportement d'ouverture externe.
+    if (!document.telechargementAutorise) {
+      try {
+        final ouvertureReussie = await launchUrl(
+          uri,
+          mode: LaunchMode.externalApplication,
+        );
+
+        if (!ouvertureReussie && context.mounted) {
+          _afficherErreur(
+            context,
+            'Impossible d’ouvrir ce document.',
+          );
+        }
+      } catch (_) {
+        if (context.mounted) {
+          _afficherErreur(
+            context,
+            'Ce document nécessite une connexion réseau.',
+          );
+        }
+      }
+
       return;
     }
 
     try {
-      final ouvertureReussie = await launchUrl(
-        uri,
-        mode: LaunchMode.externalApplication,
+      final fichierExistant =
+          await PdfCacheService.fichierEnCache(
+        documentId: document.id,
+        url: document.fichier,
       );
 
-      if (!ouvertureReussie && context.mounted) {
-        _afficherErreur(context, 'Impossible d’ouvrir ce document.');
+      if (fichierExistant == null && context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Téléchargement du document pour une consultation hors ligne…',
+            ),
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
+
+      final fichier =
+          fichierExistant ??
+          await PdfCacheService.obtenirOuTelecharger(
+            documentId: document.id,
+            url: document.fichier,
+          );
+
+      final resultat = await OpenFilex.open(fichier.path);
+
+      if (resultat.type != ResultType.done &&
+          context.mounted) {
+        _afficherErreur(
+          context,
+          'Impossible d’ouvrir le PDF sur cet appareil.',
+        );
+      }
+    } on PdfCacheException catch (erreur) {
+      if (context.mounted) {
+        _afficherErreur(
+          context,
+          erreur.message,
+        );
       }
     } catch (_) {
       if (context.mounted) {
-        _afficherErreur(context, 'Impossible d’ouvrir ce document.');
+        _afficherErreur(
+          context,
+          'Impossible d’ouvrir ce document.',
+        );
       }
     }
   }
@@ -491,26 +625,20 @@ class _MiniatureDocument extends StatelessWidget {
         ],
       ),
       clipBehavior: Clip.antiAlias,
-      child: Image.network(
-        url,
+      child: CachedNetworkImage(
+        imageUrl: url,
         fit: BoxFit.cover,
-        filterQuality: FilterQuality.medium,
-        loadingBuilder: (context, child, loadingProgress) {
-          if (loadingProgress == null) {
-            return child;
-          }
-
-          return const Center(
-            child: SizedBox(
-              width: 22,
-              height: 22,
-              child: CircularProgressIndicator(strokeWidth: 2),
+        fadeInDuration: const Duration(milliseconds: 150),
+        placeholder: (context, _) => const Center(
+          child: SizedBox(
+            width: 22,
+            height: 22,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
             ),
-          );
-        },
-        errorBuilder: (context, error, stackTrace) {
-          return const _IconePdf();
-        },
+          ),
+        ),
+        errorWidget: (context, _, __) => const _IconePdf(),
       ),
     );
   }

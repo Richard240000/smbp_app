@@ -18,6 +18,10 @@ class _SmbpPageState extends State<SmbpPage> {
   void initState() {
     super.initState();
     _chargerPersonnes();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _actualiserDepuisServeurSilencieusement();
+    });
   }
 
   void _chargerPersonnes() {
@@ -25,23 +29,35 @@ class _SmbpPageState extends State<SmbpPage> {
   }
 
   Future<void> _actualiser() async {
-    setState(_chargerPersonnes);
-    await _futurePersonnes;
+    final personnes = await ApiService.chargerPersonnes(
+      forcerReseau: true,
+    );
+
+    if (!mounted) {
+      return;
+    }
+
+    setState(() {
+      _futurePersonnes = Future.value(personnes);
+    });
   }
 
-  int _compterPersonnesDistinctes(List<Personne> personnes) {
-    final noms = personnes
-        .map((personne) => personne.nom.trim().toLowerCase())
-        .where((nom) => nom.isNotEmpty)
-        .toSet();
+  Future<void> _actualiserDepuisServeurSilencieusement() async {
+    try {
+      final personnes = await ApiService.chargerPersonnes(
+        forcerReseau: true,
+      );
 
-    return noms.length;
-  }
+      if (!mounted) {
+        return;
+      }
 
-  int _compterFonctions(List<Personne> personnes) {
-    return personnes
-        .where((personne) => personne.fonction.trim().isNotEmpty)
-        .length;
+      setState(() {
+        _futurePersonnes = Future.value(personnes);
+      });
+    } catch (_) {
+      // Le cache déjà affiché reste utilisable hors connexion.
+    }
   }
 
   String _normaliserCategorie(String categorie) {
@@ -249,8 +265,7 @@ class _SmbpPageState extends State<SmbpPage> {
               padding: const EdgeInsets.fromLTRB(14, 14, 14, 28),
               children: [
                 _EnteteSmbp(
-                  nombrePersonnes: _compterPersonnesDistinctes(personnes),
-                  nombreFonctions: _compterFonctions(personnes),
+                  nombrePersonnes: personnes.length,
                 ),
                 const SizedBox(height: 18),
                 ...groupes.entries.map(
@@ -281,11 +296,9 @@ class GroupePersonne {
 
 class _EnteteSmbp extends StatelessWidget {
   final int nombrePersonnes;
-  final int nombreFonctions;
 
   const _EnteteSmbp({
     required this.nombrePersonnes,
-    required this.nombreFonctions,
   });
 
   @override
@@ -414,15 +427,14 @@ class _EnteteSmbp extends StatelessWidget {
                 child: _PastilleEntete(
                   icon: Icons.groups_2_outlined,
                   texte:
-                      '$nombrePersonnes personne${nombrePersonnes > 1 ? 's' : ''}',
+                      '$nombrePersonnes membre${nombrePersonnes > 1 ? 's' : ''}',
                 ),
               ),
               const SizedBox(width: 10),
-              Expanded(
+              const Expanded(
                 child: _PastilleEntete(
-                  icon: Icons.badge_outlined,
-                  texte:
-                      '$nombreFonctions fonction${nombreFonctions > 1 ? 's' : ''}',
+                  icon: Icons.biotech_outlined,
+                  texte: 'Mycologie & botanique',
                 ),
               ),
             ],
